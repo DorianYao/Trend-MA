@@ -14,7 +14,9 @@ from config import (
     TREND_MA_LOWER_TF,
 )
 from backtest.heatmap import parameter_stability, plot_param_heatmap
-from backtest.trend_ma_runner import grid_search, load_data, pick_best, run_best
+from backtest.trend_ma_runner import (
+    grid_search, load_data, load_funding, pick_best, run_best,
+)
 from backtest.trend_ma_types import PoolRunResult
 from report.pool_report import generate_pool_report, plot_group_summary
 
@@ -74,8 +76,10 @@ def run_pool_backtest(
                     except Exception:
                         pass
 
+                funding = load_funding(symbol, interval, start)
+
                 print(f"  [{symbol} {interval}] grid search ({len(df)} bars)...", flush=True)
-                grid = grid_search(df, interval, lower_df, slippage_pct=slippage)
+                grid = grid_search(df, interval, lower_df, slippage_pct=slippage, funding=funding)
                 key = f"{group_key}_{symbol}_{interval}"
                 all_grids[key] = grid
                 grid.to_csv(out / f"grid_{symbol}_{interval}.csv", index=False)
@@ -85,7 +89,7 @@ def run_pool_backtest(
                     continue
 
                 best = pick_best(grid)
-                run = run_best(symbol, interval, best, df, lower_df, slippage_pct=slippage)
+                run = run_best(symbol, interval, best, df, lower_df, slippage_pct=slippage, funding=funding)
                 stability = parameter_stability(grid, best)
 
                 heatmap_dir = out / "heatmaps" / group_key

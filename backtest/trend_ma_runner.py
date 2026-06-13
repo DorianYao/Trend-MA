@@ -12,6 +12,7 @@ from config import (
     TREND_MA_SYMBOLS, TREND_MA_INTERVALS, TREND_MA_LOWER_TF,
     TREND_MA_BARS_PER_YEAR, TREND_MA_FAST_PERIODS, TREND_MA_SLOW_PERIODS,
     TREND_MA_WAIT_BARS, TREND_MA_LEVERAGES, OUTPUT_DIR,
+    MIN_TRADES_GRID, MIN_TRADES_PICK, PARAM_STABILITY_MIN, FUNDING_ENABLED,
 )
 from data.binance_loader import BinanceDataLoader
 from backtest.trend_ma_engine import TrendMAEngine
@@ -27,9 +28,22 @@ def load_data(symbol: str, interval: str, start: str) -> pd.DataFrame:
     )
 
 
+def load_funding(symbol: str, interval: str, start: str) -> pd.Series | None:
+    """Load real funding-rate history; None lets the engine use a constant."""
+    if not FUNDING_ENABLED:
+        return None
+    try:
+        s = BinanceDataLoader(symbol=symbol, interval=interval).download_funding(
+            start_date=start, force=False
+        )
+        return s if len(s) > 0 else None
+    except Exception:
+        return None
+
+
 def grid_search(
     df: pd.DataFrame, interval: str, lower_df: pd.DataFrame | None = None,
-    slippage_pct: float | None = None,
+    slippage_pct: float | None = None, funding: pd.Series | None = None,
 ) -> pd.DataFrame:
     rows = []
     bpy = TREND_MA_BARS_PER_YEAR[interval]
@@ -54,9 +68,11 @@ def grid_search(
             confirm_lower_tf=lower_confirm,
         )
         try:
-            res = TrendMAEngine(cfg, slippage_pct=slippage_pct).run(df, lower_df if lower_confirm else None)
+            res = TrendMAEngine(cfg, slippage_pct=slippage_pct).run(
+                df, lower_df if lower_confirm else None, funding=funding
+            )
             m = compute_metrics(res, bars_per_year=bpy)
-            if m["total_trades"] < 3:
+            if m["total_trades"] < MIN_TRADES_GRID:
                 continue
             rows.append({
                 "fast": fast, "slow": slow, "wait": wait, "leverage": lev,
@@ -68,25 +84,46 @@ def grid_search(
 
 
 def pick_best(grid: pd.DataFrame) -> pd.Series:
+    """Pick highest-Sharpe config, preferring parameter-stable neighborhoods.
+
+    Among the top Sharpe candidates that clear the trade-count floor, prefer the
+    first whose ±1 fast / ±5 slow neighborhood is profitable enough
+    (``PARAM_STABILITY_MIN``); fall back to plain max Sharpe otherwise.
+    """
     if grid.empty:
         return pd.Series(dtype=float)
-    valid = grid[grid["sharpe_ratio"].notna() & (grid["total_trades"] >= 5)]
+    valid = grid[grid["sharpe_ratio"].notna() & (grid["total_trades"] >= MIN_TRADES_PICK)]
+    if valid.empty:
+        valid = grid[grid["sharpe_ratio"].notna()]
     if valid.empty:
         valid = grid
-    return valid.loc[valid["sharpe_ratio"].idxmax()]
+
+    candidates = valid.sort_values("sharpe_ratio", ascending=False).head(5)
+    try:
+        from backtest.heatmap import parameter_stability
+        for _, row in candidates.iterrows():
+            st = parameter_stability(grid, row)
+            ratio = st.get("stability_ratio")
+            if ratio is not None and not pd.isna(ratio) and ratio >= PARAM_STABILITY_MIN:
+                return row
+    except Exception:
+        pass
+    return candidates.iloc[0]
 
 
 def run_best(
     symbol: str, interval: str, best: pd.Series,
     df: pd.DataFrame, lower_df: pd.DataFrame | None,
-    slippage_pct: float | None = None,
+    slippage_pct: float | None = None, funding: pd.Series | None = None,
 ) -> RunResult:
     cfg = TrendMAConfig(
         fast_period=int(best["fast"]), slow_period=int(best["slow"]),
         wait_bars=int(best["wait"]), leverage=int(best["leverage"]),
         confirm_lower_tf=bool(best.get("lower_tf_confirm", False)),
     )
-    res = TrendMAEngine(cfg, slippage_pct=slippage_pct).run(df, lower_df if cfg.confirm_lower_tf else None)
+    res = TrendMAEngine(cfg, slippage_pct=slippage_pct).run(
+        df, lower_df if cfg.confirm_lower_tf else None, funding=funding
+    )
     m = compute_metrics(res, bars_per_year=TREND_MA_BARS_PER_YEAR[interval])
     bh = df["close"].iloc[-1] / df["close"].iloc[0] - 1
     mode = "lower_tf" if cfg.confirm_lower_tf else f"wait_{cfg.wait_bars}"
@@ -114,8 +151,10 @@ def run_full_backtest(output_dir: Path | None = None) -> list[RunResult]:
                 except Exception:
                     pass
 
+            funding = load_funding(symbol, interval, start)
+
             print(f"  [{interval}] grid search ({len(df)} bars)...", flush=True)
-            grid = grid_search(df, interval, lower_df)
+            grid = grid_search(df, interval, lower_df, funding=funding)
             key = f"{symbol}_{interval}"
             all_grids[key] = grid
             grid.to_csv(out / f"grid_{symbol}_{interval}.csv", index=False)
@@ -125,7 +164,7 @@ def run_full_backtest(output_dir: Path | None = None) -> list[RunResult]:
                 continue
 
             best = pick_best(grid)
-            run = run_best(symbol, interval, best, df, lower_df)
+            run = run_best(symbol, interval, best, df, lower_df, funding=funding)
             best_runs.append(run)
             m = run.metrics
             print(

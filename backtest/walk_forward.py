@@ -119,3 +119,100 @@ class WalkForwardAnalyzer:
                 1 for r in oos_results if r["total_return"] > 0
             ),
         }
+
+
+def trend_ma_walk_forward(
+    df: pd.DataFrame,
+    interval: str,
+    lower_df: pd.DataFrame | None = None,
+    *,
+    train_bars: int,
+    test_bars: int,
+    step_bars: int,
+    slippage_pct: float | None = None,
+    funding: pd.Series | None = None,
+) -> dict:
+    """Rolling walk-forward for the Trend MA strategy.
+
+    On each train window we run the full Trend MA grid search and pick the best
+    (stability-aware) config, then evaluate it untouched on the subsequent OOS
+    test window. Reports in-sample vs out-of-sample Sharpe and overfitting risk.
+    """
+    from config import TREND_MA_BARS_PER_YEAR
+    from backtest.trend_ma_runner import grid_search, pick_best
+    from backtest.trend_ma_engine import TrendMAEngine
+    from strategy.trend_ma_strategy import TrendMAConfig
+
+    bpy = TREND_MA_BARS_PER_YEAR[interval]
+
+    def _slice_lower(window: pd.DataFrame) -> pd.DataFrame | None:
+        if lower_df is None or len(window) == 0:
+            return None
+        return lower_df[
+            (lower_df.index >= window.index[0]) & (lower_df.index <= window.index[-1])
+        ]
+
+    windows: list[dict] = []
+    is_sharpes: list[float] = []
+    oos_sharpes: list[float] = []
+
+    n = len(df)
+    start = 0
+    widx = 0
+    while start + train_bars + test_bars <= n:
+        train_df = df.iloc[start:start + train_bars]
+        test_df = df.iloc[start + train_bars:start + train_bars + test_bars]
+
+        grid = grid_search(
+            train_df, interval, _slice_lower(train_df),
+            slippage_pct=slippage_pct, funding=funding,
+        )
+        if grid.empty:
+            start += step_bars
+            widx += 1
+            continue
+
+        best = pick_best(grid)
+        cfg = TrendMAConfig(
+            fast_period=int(best["fast"]), slow_period=int(best["slow"]),
+            wait_bars=int(best["wait"]), leverage=int(best["leverage"]),
+            confirm_lower_tf=bool(best.get("lower_tf_confirm", False)),
+        )
+        ldf_test = _slice_lower(test_df) if cfg.confirm_lower_tf else None
+        res = TrendMAEngine(cfg, slippage_pct=slippage_pct).run(
+            test_df, ldf_test, funding=funding
+        )
+        oos = compute_metrics(res, bars_per_year=bpy)
+
+        is_sharpes.append(float(best["sharpe_ratio"]))
+        oos_sharpes.append(oos["sharpe_ratio"])
+        windows.append({
+            "window": widx,
+            "train_start": train_df.index[0],
+            "test_start": test_df.index[0],
+            "test_end": test_df.index[-1],
+            "fast": cfg.fast_period,
+            "slow": cfg.slow_period,
+            "wait": cfg.wait_bars,
+            "leverage": cfg.leverage,
+            "lower_tf_confirm": cfg.confirm_lower_tf,
+            "is_sharpe": float(best["sharpe_ratio"]),
+            **oos,
+        })
+        start += step_bars
+        widx += 1
+
+    if not windows:
+        return {"windows": 0, "message": "Insufficient data for walk-forward"}
+
+    avg_is = float(np.nanmean(is_sharpes))
+    avg_oos = float(np.nanmean(oos_sharpes))
+    return {
+        "windows": len(windows),
+        "avg_is_sharpe": avg_is,
+        "avg_oos_sharpe": avg_oos,
+        "avg_oos_return": float(np.nanmean([w["total_return"] for w in windows])),
+        "oos_positive_windows": sum(1 for w in windows if w["total_return"] > 0),
+        "overfitting": overfitting_risk(avg_is, avg_oos),
+        "window_details": pd.DataFrame(windows),
+    }

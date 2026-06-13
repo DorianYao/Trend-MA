@@ -15,18 +15,17 @@ warnings.filterwarnings("ignore")
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from backtest.pool_2026_runner import load_profitable_configs, run_pool_2026_backtest
-from config import TREND_MA_POOL_2026_OUTPUT_DIR
+from backtest.pool_2026_runner import run_pool_2026_backtest
+from config import TREND_MA_POOL_2026_OUTPUT_DIR, TREND_MA_POOL_2026_START
 
 
 def main():
-    n = len(load_profitable_configs())
     print("=" * 60)
-    print("  趋势均线 — 2026 盈利币种二次验证")
-    print(f"  样本: {n} | 输出: {TREND_MA_POOL_2026_OUTPUT_DIR}/")
+    print("  趋势均线 — 2026 样本外验证（参数仅用 < 2026 数据选取）")
+    print(f"  选参区间: < {TREND_MA_POOL_2026_START} | 输出: {TREND_MA_POOL_2026_OUTPUT_DIR}/")
     print("=" * 60)
 
-    results = run_pool_2026_backtest(compare_baseline=True)
+    results = run_pool_2026_backtest(compare_baseline=True, reselect_pre_period=True)
     patched = [r for r in results if r.patched]
 
     print("\n" + "=" * 60)

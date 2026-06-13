@@ -30,12 +30,25 @@ def compute_metrics(
     dd = result.drawdown_curve
     max_drawdown = abs(dd.min()) if len(dd) > 0 else 0
 
-    rf_per_bar = 0.0
-    excess = returns - rf_per_bar
-    sharpe = _annualized_ratio(excess.mean(), excess.std(), bpy)
-    downside = returns[returns < 0]
+    # Risk-adjusted ratios on DAILY-resampled equity. Bar-level returns on a
+    # strategy that is flat most of the time have tiny std and, scaled by
+    # sqrt(bars_per_year) (up to ~17520 for 30m), produce wildly inflated Sharpe.
+    # Daily resampling (annualized by sqrt(365)) gives a comparable, honest figure.
+    daily_eq = eq.resample("1D").last().dropna()
+    daily_ret = daily_eq.pct_change().dropna()
+    sharpe = _annualized_ratio(daily_ret.mean(), daily_ret.std(), 365)
+    daily_downside = daily_ret[daily_ret < 0]
     sortino = _annualized_ratio(
-        excess.mean(), downside.std() if len(downside) > 0 else np.nan, bpy
+        daily_ret.mean(),
+        daily_downside.std() if len(daily_downside) > 0 else np.nan,
+        365,
+    )
+
+    # Legacy bar-level figures retained for reference / comparison.
+    sharpe_bar = _annualized_ratio(returns.mean(), returns.std(), bpy)
+    bar_downside = returns[returns < 0]
+    sortino_bar = _annualized_ratio(
+        returns.mean(), bar_downside.std() if len(bar_downside) > 0 else np.nan, bpy
     )
     calmar = annual_return / max_drawdown if max_drawdown > 0 else np.nan
 
@@ -61,12 +74,15 @@ def compute_metrics(
         "max_drawdown": max_drawdown,
         "sharpe_ratio": sharpe,
         "sortino_ratio": sortino,
+        "sharpe_ratio_bar": sharpe_bar,
+        "sortino_ratio_bar": sortino_bar,
         "calmar_ratio": calmar,
         "win_rate": win_rate,
         "profit_factor": profit_factor,
         "total_trades": len(trades),
         "avg_hold_hours": avg_hold_hours,
         "total_fees": result.total_fees,
+        "total_funding": getattr(result, "total_funding", 0.0),
         "final_equity": eq.iloc[-1],
         "liquidated": getattr(result, "liquidated", False),
         "max_stagnation_days": stagnation["max_stagnation_days"],
@@ -86,8 +102,10 @@ def _annualized_ratio(
 def _empty_metrics() -> dict:
     return {k: np.nan for k in [
         "total_return", "annual_return", "max_drawdown", "sharpe_ratio",
-        "sortino_ratio", "calmar_ratio", "win_rate", "profit_factor",
-        "total_trades", "avg_hold_hours", "total_fees", "final_equity",
+        "sortino_ratio", "sharpe_ratio_bar", "sortino_ratio_bar",
+        "calmar_ratio", "win_rate", "profit_factor",
+        "total_trades", "avg_hold_hours", "total_fees", "total_funding",
+        "final_equity",
         "max_stagnation_days", "max_stagnation_bars", "stagnation_episodes",
     ]}
 

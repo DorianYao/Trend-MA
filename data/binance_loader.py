@@ -19,6 +19,7 @@ class BinanceDataLoader:
 
     SPOT_URL = "https://api.binance.com/api/v3/klines"
     FUTURES_URL = "https://fapi.binance.com/fapi/v1/klines"
+    FUNDING_URL = "https://fapi.binance.com/fapi/v1/fundingRate"
 
     INTERVAL_MS = {
         "1m": 60_000,
@@ -159,6 +160,80 @@ class BinanceDataLoader:
         df.to_csv(cache_file)
         print(f"Saved {len(df)} bars to {cache_file}")
         return df
+
+    def download_funding(
+        self,
+        start_date: str = START_DATE,
+        end_date: str | None = None,
+        force: bool = False,
+    ) -> pd.Series:
+        """Download USDT-M perpetual funding-rate history (8h settlements).
+
+        Returns a Series indexed by settlement timestamp with the funding rate
+        applied to a *long* position (positive = long pays). Falls back to an
+        empty Series on any network error so callers can use a constant rate.
+        """
+        cache_file = self.data_dir / f"{self.symbol}_funding.csv"
+        if cache_file.exists() and not force:
+            s = pd.read_csv(cache_file, parse_dates=["datetime"])
+            return pd.Series(s["funding_rate"].values, index=s["datetime"])
+
+        start_ms = int(
+            datetime.strptime(start_date, "%Y-%m-%d")
+            .replace(tzinfo=timezone.utc)
+            .timestamp()
+            * 1000
+        )
+        end_ms = (
+            int(
+                datetime.strptime(end_date, "%Y-%m-%d")
+                .replace(tzinfo=timezone.utc)
+                .timestamp()
+                * 1000
+            )
+            if end_date
+            else int(datetime.now(timezone.utc).timestamp() * 1000)
+        )
+
+        records: list = []
+        current_start = start_ms
+        try:
+            while current_start < end_ms:
+                params = {
+                    "symbol": self.symbol,
+                    "startTime": current_start,
+                    "endTime": end_ms,
+                    "limit": 1000,
+                }
+                resp = requests.get(self.FUNDING_URL, params=params, timeout=30)
+                resp.raise_for_status()
+                batch = resp.json()
+                if not batch:
+                    break
+                records.extend(batch)
+                last_t = batch[-1]["fundingTime"]
+                next_start = last_t + 1
+                if next_start <= current_start:
+                    break
+                current_start = next_start
+                time.sleep(0.1)
+        except (requests.RequestException, KeyError, ValueError) as exc:
+            print(f"  Note: funding download failed for {self.symbol} ({exc}); "
+                  "using constant fallback.")
+            return pd.Series(dtype=float)
+
+        if not records:
+            return pd.Series(dtype=float)
+
+        fdf = pd.DataFrame(records)
+        fdf["datetime"] = pd.to_datetime(fdf["fundingTime"], unit="ms", utc=True)
+        fdf["datetime"] = fdf["datetime"].dt.tz_localize(None)
+        fdf["funding_rate"] = fdf["fundingRate"].astype(float)
+        fdf = fdf[["datetime", "funding_rate"]].drop_duplicates("datetime")
+        fdf.sort_values("datetime", inplace=True)
+        fdf.to_csv(cache_file, index=False)
+        print(f"Saved {len(fdf)} funding records to {cache_file}")
+        return pd.Series(fdf["funding_rate"].values, index=fdf["datetime"])
 
     def _klines_to_dataframe(self, klines: list) -> pd.DataFrame:
         cols = [

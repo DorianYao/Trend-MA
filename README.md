@@ -22,7 +22,9 @@ pytest tests/ -q                   # 单元测试
 |------|----------|------|
 | `main.py` | `output/` | 默认币种网格搜索 + 报告 |
 | `run_pool_backtest.py` | `output/pool/` | 分层池 + 热力图 + 停滞期 |
-| `run_pool_2026.py` | `output/pool_2026/` | 固定最优参数，仅 2026 年 |
+| `run_pool_2026.py` | `output/pool_2026/` | 样本外验证（<2026 选参，2026 验证） |
+| `run_aggressive_2026.py` | `output/aggressive_2026/` | ATR定仓 vs 关闭ATR vs 激进10x 对比 |
+| `screen_symbols.py` | `config/watchlist.json` | 综合评分筛选币安合约可交易标的 |
 
 ---
 
@@ -80,17 +82,26 @@ pytest tests/ -q                   # 单元测试
 - **等待确认**：金叉/死叉后等 0/1/2 根 K 线再入场
 - **小周期确认**：大周期交叉后，在小周期检查价格是否站稳慢线（4h→1h，1h→15m，30m→5m）
 
-### 风控
+### 成交模型（次根开盘价）
+
+信号在第 `i` 根 K 线收盘时确认（仅使用截至该根已知的信息），**在第 `i+1` 根开盘价成交**；止损/止盈/强平在持仓期间用当根 `high/low` 盘中触发。这样消除了「用收盘价算信号又用同根收盘价成交」的乐观偏差。
+
+### 仓位与风控
 
 | 参数 | 值 |
 |------|-----|
-| 杠杆 | 2–3x（网格搜索） |
-| 单笔止损 | 3% |
+| 仓位 | **ATR 风险定仓**：单笔风险 = 账户 1%，仓位 = `风险 / (atr_stop_mult·ATR)`，受 `杠杆×权益` 封顶 |
+| 止损 | `atr_stop_mult · ATR`（ATR 模式）/ 3%（full 模式） |
+| 止盈 | `tp_r_multiple · R`（ATR 模式）/ 8%（full 模式） |
 | 全仓止损 | 5% |
-| 止盈 | 8% |
+| 杠杆 | 2–3x（网格搜索） |
 | 手续费 | Taker 0.05% |
-| 滑点 | 0.04%（多币种/池回测默认） |
+| 普通滑点 | 0.04%（多币种/池回测默认） |
+| 止损额外滑点 | 0.10%（跳空/冲击，叠加普通滑点；止损按触发价与开盘更差值成交） |
+| 资金费率 | 每 8h 结算，优先用真实 Binance funding，缺失回退 0.01%/8h |
 | 初始资金 | 10,000 USDT |
+
+> `sizing_mode="full"` 可切回「满仓×杠杆 + 固定百分比止损止盈」用于对比。
 
 ### 实盘 Bot 补丁（默认开启）
 
@@ -98,17 +109,26 @@ pytest tests/ -q                   # 单元测试
 
 | 补丁 | 问题 | 实现 |
 |------|------|------|
-| **快线斜率平滑** | WIF/MEME 等最优参数 Stability=low，EMA7 是「孤岛」 | 斜率用 `(EMA[n-1]+EMA[n]+EMA[n+1])/3` 差分；金叉/死叉仍用单一 EMA |
+| **快线斜率平滑** | WIF/MEME 等最优参数 Stability=low，EMA7 是「孤岛」 | 斜率取 **周期 p-1、p、p+1 三条 EMA 的均值**再差分（非时间居中，无前视）；金叉/死叉仍用单一 EMA |
 | **单日止损熔断** | 30m 假信号频繁时手续费/滑点蚕食本金 | 同一自然日连续止损 ≥ 3 次 → 该币种暂停开新仓 **48 小时** |
 
-配置项（`config/settings.py` → `TREND_MA_DEFAULT`）：
+配置项（`config/settings.py`）：
 
 ```python
+# 实盘补丁
 use_fast_slope_blend=True
 enable_daily_stop_halt=True
 daily_stop_loss_limit=3
 halt_hours=48.0
+# ATR 风险定仓
+SIZING_MODE="atr"; RISK_PER_TRADE_PCT=0.01; ATR_STOP_MULT=2.0; TP_R_MULTIPLE=2.0
+# 成本模型
+FUNDING_ENABLED=True; DEFAULT_FUNDING_RATE=0.0001; STOP_SLIPPAGE_PCT=0.0010
+# 统计稳健性
+MIN_TRADES_GRID=20; MIN_TRADES_PICK=20; PARAM_STABILITY_MIN=0.5
 ```
+
+> Sharpe/Sortino 现按**日级重采样**净值计算（年化 √365），避免空仓水平段被 30m 的 √17520 放大；网格仅保留交易数 ≥ 20 且邻域稳定的参数。2026 验证的参数**仅用 < 2026 数据选取**，为真正的样本外。
 
 ---
 
@@ -144,7 +164,7 @@ halt_hours=48.0
 
 ## 2026 样本外验证
 
-对全池历史**盈利**的 27 组配置，固定最优参数，仅回测 **2026-01-01 ~ 今**（含 Baseline vs Patched 对比）。
+参数**仅用 < 2026-01-01 的数据**网格选取（`reselect_pre_period=True`），再在 **2026-01-01 ~ 今** 验证，杜绝用含验证期的全历史选参（含 Baseline vs Patched 对比）。
 
 ```bash
 python3 scripts/run_pool_2026.py
@@ -160,6 +180,38 @@ python3 scripts/run_pool_2026.py
 报告：`output/pool_2026/report_2026.md`
 
 ---
+
+## 激进策略（10x 金字塔 + 移动止损）
+
+追求最快最大收益的高波动变体，配置见 `config/settings.py` → `TREND_MA_AGGRESSIVE`：
+
+- **满仓 × 最高 10x**（`sizing_mode="full"`，关闭 ATR 风险定仓）
+- **金字塔加仓**：初始 1 批 ≈ 满额的 `pyramid_fraction`，趋势每延续 `pyramid_step_atr × ATR` 顺势加一批，最多 `max_adds` 批堆叠到满杠杆（次根开盘成交，加权均价，受杠杆封顶）
+- **ATR 移动止损**：`trailing_atr_mult × ATR` 从持仓极值回撤，让利润奔跑
+
+```bash
+python3 scripts/run_aggressive_2026.py   # 对比 atr_2x / full_2x / aggr_10x
+```
+
+**2026 实测要点**（`output/aggressive_2026/`）：
+
+| 变体 | 盈利组 | 平均收益 | 中位收益 | 平均Sharpe | 爆仓 |
+|------|--------|----------|----------|------------|------|
+| atr_2x（风险定仓） | 15/28 | +0.6% | +0.4% | -0.05 | 0 |
+| full_2x（关闭ATR） | 12/28 | +4.0% | -0.5% | -0.20 | 0 |
+| **aggr_10x（激进）** | 11/28 | +4.0% | **-5.6%** | -0.45 | 0 |
+
+> 激进模式产出最大单币收益（PEPE 1h +84%、WIF 30m +76%、ORDI 30m +66%），但**中位为负、回撤 20~49%**——高方差「博弈」，建议只在筛选器选出的高分趋势币上小仓位试水。分批建仓 + 移动止损使其在 2026 全程**零爆仓**。
+
+## 标的筛选器
+
+自动扫描币安 USDT 永续，按**综合评分**（近段策略回测 Sharpe 0.40 + ADX 趋势性 0.25 + ATR% 波动 0.20 + 24h 成交额流动性 0.15，百分位加权）排序，写入可人工复查/实时调整的 `config/watchlist.json`：
+
+```bash
+python3 scripts/screen_symbols.py        # 在线扫全市场；离线回退缓存币种
+```
+
+`watchlist.json` 每个标的含 `enabled` 开关、评分与各项指标、`notes` 备注，人工编辑后即时生效。阈值/权重见 `config/settings.py`（`SCREENER_*`）。
 
 ## 默认测试配置
 

@@ -41,7 +41,9 @@ class BacktestResult:
     metrics: dict = field(default_factory=dict)
     signals_df: pd.DataFrame | None = None
     total_fees: float = 0.0
+    total_funding: float = 0.0
     liquidated: bool = False
+    dual_touch_bars: int = 0
 
 
 class BacktestEngine:

@@ -1,0 +1,167 @@
+{
+  "generated_at": "2026-06-13T12:08:06.164016+00:00",
+  "interval": "1h",
+  "online": true,
+  "criteria": {
+    "min_quote_vol_usd": 50000000.0,
+    "min_trades": 15,
+    "min_sharpe": 0.3,
+    "min_return": 0.0,
+    "lookback_bars": 4000,
+    "weights": {
+      "bt_sharpe": 0.55,
+      "adx": 0.18,
+      "atr_pct": 0.14,
+      "liquidity": 0.13
+    }
+  },
+  "note": "人工复查：编辑 enabled 开关或 notes；可手动增删 symbols。",
+  "selected": [
+    {
+      "symbol": "PLAYUSDT",
+      "enabled": true,
+      "score": 0.9288,
+      "liquidity_usd": 116407265.0,
+      "atr_pct": 0.03549,
+      "adx": 27.4,
+      "bt_sharpe": 2.254,
+      "bt_return": 0.0751,
+      "bt_trades": 72,
+      "bt_max_dd": 0.0323,
+      "notes": ""
+    },
+    {
+      "symbol": "VELVETUSDT",
+      "enabled": true,
+      "score": 0.6788,
+      "liquidity_usd": 1039865467.0,
+      "atr_pct": 0.0195,
+      "adx": 26.68,
+      "bt_sharpe": 1.847,
+      "bt_return": 0.0435,
+      "bt_trades": 22,
+      "bt_max_dd": 0.0191,
+      "notes": ""
+    },
+    {
+      "symbol": "STGUSDT",
+      "enabled": true,
+      "score": 0.6538,
+      "liquidity_usd": 298978809.0,
+      "atr_pct": 0.01749,
+      "adx": 25.57,
+      "bt_sharpe": 2.211,
+      "bt_return": 0.0619,
+      "bt_trades": 16,
+      "bt_max_dd": 0.0123,
+      "notes": ""
+    },
+    {
+      "symbol": "AIOUSDT",
+      "enabled": true,
+      "score": 0.6,
+      "liquidity_usd": 57988248.0,
+      "atr_pct": 0.02043,
+      "adx": 25.91,
+      "bt_sharpe": 1.957,
+      "bt_return": 0.0446,
+      "bt_trades": 27,
+      "bt_max_dd": 0.0212,
+      "notes": ""
+    },
+    {
+      "symbol": "WLDUSDT",
+      "enabled": true,
+      "score": 0.5863,
+      "liquidity_usd": 313380535.0,
+      "atr_pct": 0.01472,
+      "adx": 27.43,
+      "bt_sharpe": 1.431,
+      "bt_return": 0.0247,
+      "bt_trades": 16,
+      "bt_max_dd": 0.0181,
+      "notes": ""
+    },
+    {
+      "symbol": "VVVUSDT",
+      "enabled": true,
+      "score": 0.4213,
+      "liquidity_usd": 87673409.0,
+      "atr_pct": 0.02535,
+      "adx": 25.81,
+      "bt_sharpe": 1.078,
+      "bt_return": 0.0254,
+      "bt_trades": 40,
+      "bt_max_dd": 0.0206,
+      "notes": ""
+    },
+    {
+      "symbol": "JCTUSDT",
+      "enabled": true,
+      "score": 0.3525,
+      "liquidity_usd": 82451151.0,
+      "atr_pct": 0.02655,
+      "adx": 26.62,
+      "bt_sharpe": 0.659,
+      "bt_return": 0.0196,
+      "bt_trades": 48,
+      "bt_max_dd": 0.0431,
+      "notes": ""
+    },
+    {
+      "symbol": "COAIUSDT",
+      "enabled": true,
+      "score": 0.2787,
+      "liquidity_usd": 56251008.0,
+      "atr_pct": 0.01527,
+      "adx": 26.34,
+      "bt_sharpe": 0.859,
+      "bt_return": 0.0136,
+      "bt_trades": 27,
+      "bt_max_dd": 0.0191,
+      "notes": ""
+    }
+  ],
+  "candidates_ranked": [
+    {
+      "symbol": "PLAYUSDT",
+      "score": 0.9288,
+      "bt_sharpe": 2.254
+    },
+    {
+      "symbol": "VELVETUSDT",
+      "score": 0.6788,
+      "bt_sharpe": 1.847
+    },
+    {
+      "symbol": "STGUSDT",
+      "score": 0.6538,
+      "bt_sharpe": 2.211
+    },
+    {
+      "symbol": "AIOUSDT",
+      "score": 0.6,
+      "bt_sharpe": 1.957
+    },
+    {
+      "symbol": "WLDUSDT",
+      "score": 0.5863,
+      "bt_sharpe": 1.431
+    },
+    {
+      "symbol": "VVVUSDT",
+      "score": 0.4213,
+      "bt_sharpe": 1.078
+    },
+    {
+      "symbol": "JCTUSDT",
+      "score": 0.3525,
+      "bt_sharpe": 0.659
+    },
+    {
+      "symbol": "COAIUSDT",
+      "score": 0.2787,
+      "bt_sharpe": 0.859
+    }
+  ]
+}

@@ -18,7 +18,7 @@ from config import (
 )
 from backtest.metrics import compute_period_metrics
 from backtest.trend_ma_engine import TrendMAEngine
-from backtest.trend_ma_runner import load_data, pick_best
+from backtest.trend_ma_runner import grid_search, load_data, load_funding, pick_best
 from strategy.trend_ma_strategy import TrendMAConfig
 
 
@@ -124,6 +124,62 @@ def load_profitable_configs() -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def select_configs_pre_period(period_start: str) -> pd.DataFrame:
+    """Re-select best params using ONLY data before ``period_start``.
+
+    Avoids the look-ahead / selection bias of choosing parameters on the full
+    history (which includes the very window we later "validate" on). Each pool
+    symbol/interval is grid-searched on the pre-period slice; the validation run
+    then applies those params to the out-of-sample period.
+    """
+    rows: list[pd.Series] = []
+    cutoff = pd.Timestamp(period_start)
+
+    for group_key, group_cfg in TREND_MA_POOL_GROUPS.items():
+        for symbol, data_start in group_cfg["symbols"].items():
+            for interval in group_cfg["intervals"]:
+                try:
+                    df = load_data(symbol, interval, data_start)
+                except Exception as exc:
+                    print(f"  [{symbol} {interval}] SKIP — data error: {exc}")
+                    continue
+                train_df = df[df.index < cutoff]
+                if len(train_df) < max(200, TREND_MA_BARS_PER_YEAR.get(interval, 0) // 12):
+                    continue
+
+                lower_df = None
+                lower_interval = TREND_MA_LOWER_TF.get(interval)
+                if lower_interval:
+                    try:
+                        ldf = load_data(symbol, lower_interval, data_start)
+                        lower_df = ldf[ldf.index < cutoff]
+                    except Exception:
+                        pass
+
+                funding = load_funding(symbol, interval, data_start)
+                print(f"  [pre-{period_start}] {symbol} {interval} grid ({len(train_df)} bars)...",
+                      flush=True)
+                grid = grid_search(train_df, interval, lower_df, slippage_pct=SLIPPAGE_PCT, funding=funding)
+                if grid.empty:
+                    continue
+                best = pick_best(grid)
+                rows.append(pd.Series({
+                    "group": group_key,
+                    "group_label": group_cfg["label"],
+                    "symbol": symbol,
+                    "interval": interval,
+                    "fast": int(best["fast"]),
+                    "slow": int(best["slow"]),
+                    "leverage": int(best["leverage"]),
+                    "confirm": "lower_tf" if best.get("lower_tf_confirm") else f"wait_{int(best['wait'])}",
+                    "return": float(best["total_return"]),
+                }))
+
+    if not rows:
+        raise RuntimeError("No pre-period configs selected (insufficient data).")
+    return pd.DataFrame(rows)
+
+
 def _buy_hold_period(df: pd.DataFrame, period_start: str) -> float:
     sub = df[df.index >= pd.Timestamp(period_start)]
     if len(sub) < 2:
@@ -136,12 +192,23 @@ def run_pool_2026_backtest(
     period_start: str | None = None,
     compare_baseline: bool = True,
     compare_no_wait: bool = True,
+    reselect_pre_period: bool = True,
 ) -> list[Pool2026Result]:
-    """Retest profitable tokens on 2026 data with optional comparisons."""
+    """Retest tokens on 2026 data with optional comparisons.
+
+    When ``reselect_pre_period`` is True (default), parameters are chosen using
+    only pre-period data, eliminating the selection bias of the old path that
+    read full-history winners (which already "saw" the validation window).
+    """
     out = output_dir or TREND_MA_POOL_2026_OUTPUT_DIR
     out.mkdir(parents=True, exist_ok=True)
     start = period_start or TREND_MA_POOL_2026_START
-    configs = load_profitable_configs()
+    if reselect_pre_period:
+        print(f"  Selecting params on data < {start} (out-of-sample validation)...",
+              flush=True)
+        configs = select_configs_pre_period(start)
+    else:
+        configs = load_profitable_configs()
     symbol_starts = _symbol_starts()
     results: list[Pool2026Result] = []
 
@@ -175,13 +242,14 @@ def run_pool_2026_backtest(
             except Exception:
                 pass
 
+        funding = load_funding(symbol, interval, data_start)
         bh = _buy_hold_period(df, start)
         bpy = TREND_MA_BARS_PER_YEAR[interval]
 
         for variant, patched, no_wait in runs:
             cfg, confirm_mode = _row_to_cfg(row, patched=patched, no_wait=no_wait)
             res = TrendMAEngine(cfg, slippage_pct=SLIPPAGE_PCT).run(
-                df, lower_df if cfg.confirm_lower_tf else None,
+                df, lower_df if cfg.confirm_lower_tf else None, funding=funding,
             )
             m = compute_period_metrics(res, start, bars_per_year=bpy)
             pr = Pool2026Result(

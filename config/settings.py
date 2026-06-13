@@ -14,7 +14,66 @@ INITIAL_CAPITAL = 10_000.0
 MAKER_FEE = 0.0002
 TAKER_FEE = 0.0005
 SLIPPAGE_PCT = 0.0004  # 0.04% — 多币种回测默认滑点（买贵/卖贱）
+STOP_SLIPPAGE_PCT = 0.0010  # 止损额外滑点（跳空/触发后冲击），叠加在普通滑点上
 MAINTENANCE_MARGIN_RATE = 0.004
+
+# ── Funding (perpetual swap) ──
+FUNDING_ENABLED = True
+FUNDING_INTERVAL_HOURS = 8          # Binance USDT-M 永续每 8h 结算一次
+DEFAULT_FUNDING_RATE = 0.0001       # 0.01% / 8h — 无真实数据时的常数兜底
+
+# ── ATR risk-based position sizing ──
+SIZING_MODE = "atr"                 # "atr" 风险定仓 | "full" 满仓×杠杆
+RISK_PER_TRADE_PCT = 0.01           # 单笔风险占账户权益比例
+ATR_STOP_MULT = 2.0                 # 止损距离 = atr_stop_mult * ATR
+TP_R_MULTIPLE = 2.0                 # 止盈 = tp_r_multiple * 止损距离(R)
+
+# ── Grid-search statistical robustness ──
+MIN_TRADES_GRID = 20                # 网格结果入库的最低交易笔数
+MIN_TRADES_PICK = 20                # pick_best 选最优的最低交易笔数
+PARAM_STABILITY_MIN = 0.5           # 邻域盈利比例门槛（防孤岛参数）
+
+# ── Volume confirmation filter (auxiliary) ──
+USE_VOLUME_FILTER = False           # 默认关闭；入场要求成交量放大
+VOLUME_MA_PERIOD = 20               # 成交量均线周期
+VOLUME_MULT = 1.0                   # 入场要求 volume >= volume_ma * mult
+
+# ── Aggressive preset: up to 10x + pyramiding + trailing stop ──
+# 追求最快最大收益：满仓×高杠杆、分批金字塔加仓堆叠、ATR 移动止损让利润奔跑。
+# 作为 TrendMAConfig 的字段覆盖使用（见 scripts/run_aggressive_2026.py）。
+TREND_MA_AGGRESSIVE = {
+    "fast_period": 7,
+    "slow_period": 20,
+    "wait_bars": 0,             # 不等待，最快入场
+    "leverage": 10,             # 最高 10x
+    "sizing_mode": "full",      # 满仓×杠杆（关闭 ATR 风险定仓）
+    "enable_filters": True,     # 仍用震荡过滤，避免绞肉
+    "allow_pyramiding": True,   # 趋势延续金字塔加仓
+    "max_adds": 2,              # 初始 1 批 + 最多 2 批 ≈ 满杠杆
+    "pyramid_fraction": 0.34,
+    "pyramid_step_atr": 1.0,
+    "use_trailing_stop": True,  # ATR 移动止损
+    "trailing_atr_mult": 3.0,
+    "use_fast_slope_blend": True,
+    "enable_daily_stop_halt": True,
+}
+
+# ── Symbol screener (auto-build a tradable watchlist) ──
+WATCHLIST_PATH = ROOT_DIR / "config" / "watchlist.json"
+SCREENER_INTERVAL = "1h"            # 评分用周期
+SCREENER_LOOKBACK_BARS = 4000       # 回看 bar 数（1h≈166天）
+SCREENER_MIN_QUOTE_VOL_USD = 50e6   # 24h 成交额下限（流动性）
+SCREENER_MIN_TRADES = 15            # 回测最少交易数才纳入打分
+SCREENER_TOP_N = 15                 # 写入 watchlist 的入选数
+# 硬门槛：回测明显亏损/负风险调整收益的币直接淘汰，不靠流动性/波动率“买分”混入
+SCREENER_MIN_SHARPE = 0.3           # 回测 Sharpe 下限（< 此值淘汰）
+SCREENER_MIN_RETURN = 0.0           # 回测收益下限（<= 此值淘汰）
+SCREENER_WEIGHTS = {                # 综合评分权重（百分位排名加权）
+    "bt_sharpe": 0.55,              # 策略适配度（近段回测 Sharpe）——主导项
+    "adx": 0.18,                    # 趋势性
+    "atr_pct": 0.14,                # 波动率（越大越有肉）
+    "liquidity": 0.13,              # 流动性
+}
 
 # ── Main strategy: Trend MA ──
 TREND_MA_SYMBOLS = {
